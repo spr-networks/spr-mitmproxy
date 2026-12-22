@@ -1,8 +1,8 @@
-# syntax=docker/dockerfile:1@sha256:87999aa3d42bdc6bea60565083ee17e86d1f3339802f543c0d03998580f9cb89
-ARG ALPINE_REF=alpine@sha256:28bd5fe8b56d1bd048e5babf5b10710ebe0bae67db86916198a6eec434943f8b
-ARG UBUNTU_REF=ubuntu:24.04@sha256:4fbb8e6a8395de5a7550b33509421a2bafbc0aab6c06ba2cef9ebffbc7092d90
+# syntax=docker/dockerfile:1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
+ARG ALPINE_REF=alpine@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
+ARG UBUNTU_REF=ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09
 ARG NODE_REF=node:18@sha256:c6ae79e38498325db67193d391e6ec1d224d96c693a8a4d943498556716d3783
-ARG MITMPROXY_REF=mitmproxy/mitmproxy@sha256:00b77b5d8804c8ad18cb6caefbf9d5849e895e8986c5ce011f4ae30f4385962f
+ARG MITMPROXY_REF=mitmproxy/mitmproxy@sha256:1287b9c8624fb66542863408db36775f990404ad3963df85557ad430057e7687
 ARG SPR_KRUN_PLUGIN_REF=ghcr.io/spr-networks/spr-krun-plugin@sha256:fbb21da9c52abeb609a487e55e4f6b893e656d0434f62f405647c79057a9cfa9
 ARG SOURCE_DATE_EPOCH
 
@@ -11,10 +11,10 @@ FROM ${SPR_KRUN_PLUGIN_REF} AS krun-plugin
 
 FROM ${UBUNTU_REF} AS builder
 ENV DEBIAN_FRONTEND=noninteractive
-ARG UBUNTU_SNAPSHOT=20260601T000000Z
-ARG GO_VERSION=1.25.12
-ARG GO_SHA256_AMD64=234828b7a89e0e303d2556310ee549fbcf253d28de937bac3da13d6294262ac1
-ARG GO_SHA256_ARM64=8b5884aef89600aef5b0b051fb971f11f49bb996521e911f30f02a66884f7bd2
+ARG UBUNTU_SNAPSHOT=20261220T000000Z
+ARG GO_VERSION=1.27.5
+ARG GO_SHA256_AMD64=174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91
+ARG GO_SHA256_ARM64=6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb
 ARG TARGETARCH
 COPY --from=cacerts /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 RUN set -eux; \
@@ -45,7 +45,7 @@ RUN --mount=type=tmpfs,target=/root/.cache \
 
 FROM ${MITMPROXY_REF}
 ENV DEBIAN_FRONTEND=noninteractive
-ARG DEBIAN_SNAPSHOT=20260505T000000Z
+ARG DEBIAN_SNAPSHOT=20261220T000000Z
 RUN set -eux; \
     rm -f /etc/apt/sources.list /etc/apt/sources.list.d/*; \
     printf 'Types: deb\nURIs: https://snapshot.debian.org/archive/debian/%s\nSuites: trixie trixie-updates\nComponents: main\nSigned-By: /usr/share/keyrings/debian-archive-keyring.pgp\n\nTypes: deb\nURIs: https://snapshot.debian.org/archive/debian-security/%s\nSuites: trixie-security\nComponents: main\nSigned-By: /usr/share/keyrings/debian-archive-keyring.pgp\n' "${DEBIAN_SNAPSHOT}" "${DEBIAN_SNAPSHOT}" > /etc/apt/sources.list.d/debian.sources; \
@@ -55,6 +55,16 @@ RUN set -eux; \
     rm -rf /var/lib/apt/lists/* /var/log/* /var/cache/ldconfig/aux-cache
 COPY --from=krun-plugin /usr/local/bin/spr-krun-init /usr/local/bin/
 COPY --from=krun-plugin /usr/local/bin/spr-krun-vsock-proxy /usr/local/bin/
+
+# Vendor mitmproxy PR #8731: CVE-2026-114015 "boringfail" malformed-leaf addon.
+# Off by default; enable live from the mitmweb Options modal (boringfail).
+ARG MITMPROXY_PKG=/usr/local/lib/python3.15/site-packages/mitmproxy
+COPY boringfail/boringfail.py boringfail/boringfail_cert.py ${MITMPROXY_PKG}/addons/
+COPY boringfail/apply.py /tmp/boringfail_apply.py
+RUN python3 /tmp/boringfail_apply.py "${MITMPROXY_PKG}" \
+    && python3 -c "import mitmproxy.addons.boringfail, mitmproxy.addons.boringfail_cert" \
+    && rm /tmp/boringfail_apply.py
+
 COPY scripts /scripts
 COPY --from=builder /main /
 COPY --from=builder-ui /app/build /ui/
